@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer rounded album frame -->
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M34,30 L74,30 C79.5,30 84,34.5 84,40 L84,68 C84,73.5 79.5,78 74,78 L34,78 C28.5,78 24,73.5 24,68 L24,40 C24,34.5 28.5,30 34,30 Z" />
+    <!-- Inner dark frame -->
+    <path
+        android:fillColor="#0B0D12"
+        android:pathData="M36,36 L72,36 C75.3,36 78,38.7 78,42 L78,66 C78,69.3 75.3,72 72,72 L36,72 C32.7,72 30,69.3 30,66 L30,42 C30,38.7 32.7,36 36,36 Z" />
+    <!-- Eye / lens revealing hidden media -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M37,54 C42,45 48,42 54,42 C60,42 66,45 71,54 C66,63 60,66 54,66 C48,66 42,63 37,54 Z" />
+    <path
+        android:fillColor="#0B0D12"
+        android:pathData="M54,46 A8,8 0 1,0 54,62 A8,8 0 1,0 54,46 Z" />
+    <path
+        android:fillColor="#2DD4BF"
+        android:pathData="M54,50 A4,4 0 1,0 54,58 A4,4 0 1,0 54,50 Z" />
+</vector>
