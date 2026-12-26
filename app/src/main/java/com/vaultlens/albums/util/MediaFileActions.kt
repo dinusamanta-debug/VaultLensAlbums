@@ -23,44 +23,87 @@ data class FileOpResult(
     val newPath: String? = null
 )
 
+data class BatchFileOpResult(
+    val succeededPaths: List<String>,
+    val failedCount: Int,
+    val pathsToScan: List<String>
+)
+
 object MediaFileActions {
+
+    private const val MEDIA_SCAN_CHUNK_SIZE = 100
 
     suspend fun restoreItem(context: Context, item: MediaItemEntity): FileOpResult =
         withContext(Dispatchers.IO) {
-            val source = File(item.path)
-            if (!source.exists()) {
-                return@withContext FileOpResult(false, "File no longer exists")
+            val result = restoreFileInternal(item)
+            if (result.first.success) {
+                scanPathsSafely(context, result.second)
             }
+            result.first
+        }
 
-            val cleanName = MediaClassifier.buildRestoredFileName(source.name)
-            val needsVisibleDir = item.isInNoMedia ||
-                item.folderPath.split('/').any { it.startsWith(".") || MediaClassifier.isTrashFolderSegment(it) }
+    suspend fun restoreBatch(
+        context: Context,
+        items: List<MediaItemEntity>,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchFileOpResult = withContext(Dispatchers.IO) {
+        val uniqueItems = items.distinctBy { it.path }
+        val succeeded = ArrayList<String>(uniqueItems.size)
+        val toScan = ArrayList<String>(uniqueItems.size * 2)
+        var failed = 0
 
-            val targetDir = if (needsVisibleDir) {
-                val base = if (item.mediaType == MediaType.VIDEO) {
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-                } else {
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
-                }
-                File(base, "VaultLens Restored").apply { mkdirs() }
+        uniqueItems.forEachIndexed { index, item ->
+            val (res, scanList) = runCatching { restoreFileInternal(item) }
+                .getOrElse { FileOpResult(false, it.message ?: "Restore error") to emptyList() }
+            if (res.success) {
+                succeeded.add(item.path)
+                toScan.addAll(scanList)
             } else {
-                source.parentFile ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                failed++
             }
-
-            val targetFile = uniqueTargetFile(targetDir, cleanName)
-            val moved = tryMoveFile(source, targetFile)
-            if (moved) {
-                MediaScannerConnection.scanFile(
-                    context,
-                    arrayOf(targetFile.absolutePath, source.absolutePath),
-                    null,
-                    null
-                )
-                FileOpResult(true, "Restored to ${targetDir.name}/${targetFile.name}", targetFile.absolutePath)
-            } else {
-                FileOpResult(false, "Could not restore ${item.displayName}")
+            if ((index + 1) % 10 == 0 || index == uniqueItems.lastIndex) {
+                onProgress(index + 1, uniqueItems.size)
             }
         }
+
+        // Single batched MediaScanner pass instead of flooding Binder IPC per file
+        scanPathsSafely(context, toScan)
+        BatchFileOpResult(succeeded, failed, toScan)
+    }
+
+    private fun restoreFileInternal(item: MediaItemEntity): Pair<FileOpResult, List<String>> {
+        val source = File(item.path)
+        if (!source.exists()) {
+            return FileOpResult(false, "File no longer exists") to emptyList()
+        }
+
+        val cleanName = MediaClassifier.buildRestoredFileName(source.name)
+        val needsVisibleDir = item.isInNoMedia ||
+            item.folderPath.split('/').any { it.startsWith(".") || MediaClassifier.isTrashFolderSegment(it) }
+
+        val targetDir = if (needsVisibleDir) {
+            val base = if (item.mediaType == MediaType.VIDEO) {
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+            } else {
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+            }
+            File(base, "VaultLens Restored").apply { mkdirs() }
+        } else {
+            source.parentFile ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+        }
+
+        val targetFile = uniqueTargetFile(targetDir, cleanName)
+        val moved = tryMoveFile(source, targetFile)
+        return if (moved) {
+            FileOpResult(
+                true,
+                "Restored to ${targetDir.name}/${targetFile.name}",
+                targetFile.absolutePath
+            ) to listOf(targetFile.absolutePath, source.absolutePath)
+        } else {
+            FileOpResult(false, "Could not restore ${item.displayName}") to emptyList()
+        }
+    }
 
     suspend fun exportCopy(context: Context, item: MediaItemEntity): FileOpResult =
         withContext(Dispatchers.IO) {
@@ -71,7 +114,11 @@ object MediaFileActions {
 
             val dcim = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
             val exportDir = File(dcim, "VaultLens").apply { mkdirs() }
-            val cleanName = ensureExtension(MediaClassifier.buildRestoredFileName(source.name), item.mimeType, item.mediaType)
+            val cleanName = ensureExtension(
+                MediaClassifier.buildRestoredFileName(source.name),
+                item.mimeType,
+                item.mediaType
+            )
             val targetFile = uniqueTargetFile(exportDir, cleanName)
 
             val copied = runCatching {
@@ -84,7 +131,7 @@ object MediaFileActions {
             }.getOrDefault(false)
 
             if (copied) {
-                MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), null, null)
+                scanPathsSafely(context, listOf(targetFile.absolutePath))
                 FileOpResult(true, "Saved copy to DCIM/VaultLens/${targetFile.name}", targetFile.absolutePath)
             } else {
                 FileOpResult(false, "Failed to save copy")
@@ -93,24 +140,80 @@ object MediaFileActions {
 
     suspend fun deletePermanently(context: Context, item: MediaItemEntity): FileOpResult =
         withContext(Dispatchers.IO) {
-            val file = File(item.path)
-            if (!file.exists()) {
-                return@withContext FileOpResult(true, "Already removed")
+            val result = deleteFileInternal(item)
+            if (result.first.success) {
+                scanPathsSafely(context, result.second)
             }
-            val deleted = runCatching { file.delete() }.getOrDefault(false)
-            if (deleted) {
-                MediaScannerConnection.scanFile(context, arrayOf(item.path), null, null)
-                FileOpResult(true, "Deleted permanently")
+            result.first
+        }
+
+    suspend fun deleteBatchPermanently(
+        context: Context,
+        items: List<MediaItemEntity>,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchFileOpResult = withContext(Dispatchers.IO) {
+        val uniqueItems = items.distinctBy { it.path }
+        val succeeded = ArrayList<String>(uniqueItems.size)
+        val toScan = ArrayList<String>(uniqueItems.size)
+        var failed = 0
+
+        uniqueItems.forEachIndexed { index, item ->
+            val (res, scanList) = runCatching { deleteFileInternal(item) }
+                .getOrElse { FileOpResult(false, it.message ?: "Delete error") to emptyList() }
+            if (res.success) {
+                succeeded.add(item.path)
+                toScan.addAll(scanList)
             } else {
-                FileOpResult(false, "Could not delete ${item.displayName}")
+                failed++
+            }
+            if ((index + 1) % 10 == 0 || index == uniqueItems.lastIndex) {
+                onProgress(index + 1, uniqueItems.size)
             }
         }
+
+        // Notify MediaStore in safe chunks to avoid ServiceConnection / TransactionTooLarge crashes
+        scanPathsSafely(context, toScan)
+        BatchFileOpResult(succeeded, failed, toScan)
+    }
+
+    private fun deleteFileInternal(item: MediaItemEntity): Pair<FileOpResult, List<String>> {
+        val file = File(item.path)
+        if (!file.exists()) {
+            return FileOpResult(true, "Already removed") to listOf(item.path)
+        }
+        val deleted = runCatching { file.delete() }.getOrDefault(false)
+        return if (deleted) {
+            FileOpResult(true, "Deleted permanently") to listOf(item.path)
+        } else {
+            FileOpResult(false, "Could not delete ${item.displayName}") to emptyList()
+        }
+    }
+
+    /**
+     * Safely calls MediaScannerConnection.scanFile() using applicationContext and bounded chunks
+     * so deleting/restoring hundreds of files never exhausts Android Binder / ServiceConnection limits.
+     */
+    fun scanPathsSafely(context: Context, paths: List<String>) {
+        if (paths.isEmpty()) return
+        val appCtx = context.applicationContext
+        val unique = paths.filter { it.isNotBlank() }.distinct()
+        unique.chunked(MEDIA_SCAN_CHUNK_SIZE).forEach { chunk ->
+            runCatching {
+                MediaScannerConnection.scanFile(
+                    appCtx,
+                    chunk.toTypedArray(),
+                    null,
+                    null
+                )
+            }
+        }
+    }
 
     fun shareItems(context: Context, items: List<MediaItemEntity>) {
         if (items.isEmpty()) return
         val authority = "${context.packageName}.fileprovider"
         val uris = ArrayList<Uri>()
-        items.forEach { item ->
+        items.take(100).forEach { item ->
             val file = File(item.path)
             if (file.exists()) {
                 runCatching {
@@ -140,11 +243,13 @@ object MediaFileActions {
             }
         }
 
-        context.startActivity(
-            Intent.createChooser(intent, "Share media").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        )
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(intent, "Share media").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
     }
 
     private fun tryMoveFile(source: File, target: File): Boolean {

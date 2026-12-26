@@ -18,8 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class SyncStatus(
     val isSyncing: Boolean = false,
@@ -40,6 +40,7 @@ class MediaSyncManager private constructor(private val appContext: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
+    private val batchOpInProgress = AtomicBoolean(false)
     private var debouncedJob: Job? = null
 
     private val _syncStatus = MutableStateFlow(SyncStatus())
@@ -56,8 +57,18 @@ class MediaSyncManager private constructor(private val appContext: Context) {
         }
     }
 
+    fun beginBatchFileOperation() {
+        batchOpInProgress.set(true)
+        debouncedJob?.cancel()
+    }
+
+    fun endBatchFileOperation() {
+        batchOpInProgress.set(false)
+    }
+
     fun requestImmediateSync(force: Boolean = false) {
         scope.launch {
+            if (batchOpInProgress.get()) return@launch
             if (!force && !PermissionHelper.canScanStorage(appContext)) return@launch
             val last = _syncStatus.value.lastSyncTimeMs
             if (!force && System.currentTimeMillis() - last < 8_000L && last > 0L) {
@@ -68,10 +79,11 @@ class MediaSyncManager private constructor(private val appContext: Context) {
     }
 
     fun requestDebouncedSync(delayMs: Long = 2_000L) {
+        if (batchOpInProgress.get()) return
         debouncedJob?.cancel()
         debouncedJob = scope.launch {
             delay(delayMs)
-            if (PermissionHelper.canScanStorage(appContext)) {
+            if (!batchOpInProgress.get() && PermissionHelper.canScanStorage(appContext)) {
                 performSync()
             }
         }
@@ -82,7 +94,7 @@ class MediaSyncManager private constructor(private val appContext: Context) {
             return Result.failure(SecurityException("Storage permission not granted"))
         }
 
-        if (!syncMutex.tryLock()) {
+        if (batchOpInProgress.get() || !syncMutex.tryLock()) {
             return Result.success(_syncStatus.value.foundItems)
         }
 
@@ -161,6 +173,11 @@ class MediaSyncManager private constructor(private val appContext: Context) {
 
     suspend fun removePathFromIndex(path: String) {
         mediaDao.deleteByPath(path)
+    }
+
+    suspend fun removePathsFromIndex(paths: List<String>) {
+        if (paths.isEmpty()) return
+        mediaDao.deletePathsChunked(paths)
     }
 
     companion object {

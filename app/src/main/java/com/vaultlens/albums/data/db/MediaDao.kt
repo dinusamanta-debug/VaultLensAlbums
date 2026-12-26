@@ -40,6 +40,14 @@ interface MediaDao {
     @Query("DELETE FROM media_items WHERE path IN (:paths)")
     suspend fun deleteByPaths(paths: List<String>)
 
+    @Transaction
+    suspend fun deletePathsChunked(paths: List<String>) {
+        if (paths.isEmpty()) return
+        paths.distinct().chunked(400).forEach { chunk ->
+            deleteByPaths(chunk)
+        }
+    }
+
     @Query("DELETE FROM media_items")
     suspend fun clearAll()
 

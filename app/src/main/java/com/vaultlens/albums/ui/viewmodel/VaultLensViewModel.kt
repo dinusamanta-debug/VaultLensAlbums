@@ -25,6 +25,7 @@ import com.vaultlens.albums.data.sync.MediaSyncManager
 import com.vaultlens.albums.data.sync.SyncStatus
 import com.vaultlens.albums.util.MediaFileActions
 import com.vaultlens.albums.util.PermissionHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,8 +33,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 enum class AppTab {
     MEDIA,
@@ -99,8 +102,9 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
     private val _openAlbum = MutableStateFlow<ActiveAlbumView?>(null)
     private val _selectedPaths = MutableStateFlow<Set<String>>(emptySet())
     private val _viewerState = MutableStateFlow<Pair<List<MediaItemEntity>, Int>>(emptyList<MediaItemEntity>() to -1)
+    private val batchMutex = Mutex()
 
-    private val _toastMessage = MutableSharedFlow<String>()
+    private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
 
     init {
@@ -233,11 +237,12 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
             totalHidden = hidden.size,
             totalNoMedia = noMedia.size
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = VaultLensUiState()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = VaultLensUiState()
+        )
 
     fun refreshPermissionsAndSync(force: Boolean = false) {
         val canScan = PermissionHelper.canScanStorage(context)
@@ -402,81 +407,121 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun restoreSingle(item: MediaItemEntity) {
         viewModelScope.launch {
-            val result = MediaFileActions.restoreItem(context, item)
-            _toastMessage.emit(result.message)
-            if (result.success) {
-                syncManager.removePathFromIndex(item.path)
-                val currentViewer = _viewerState.value
-                if (currentViewer.second >= 0) {
-                    val remaining = currentViewer.first.filterNot { it.path == item.path }
-                    if (remaining.isEmpty()) {
-                        closeViewer()
-                    } else {
-                        _viewerState.value = remaining to currentViewer.second.coerceAtMost(remaining.lastIndex)
-                    }
+            runCatching {
+                val result = MediaFileActions.restoreItem(context, item)
+                _toastMessage.tryEmit(result.message)
+                if (result.success) {
+                    syncManager.removePathFromIndex(item.path)
+                    pruneViewerPaths(setOf(item.path))
+                    syncManager.requestDebouncedSync(1_200L)
                 }
-                syncManager.requestImmediateSync(force = true)
+            }.onFailure { err ->
+                _toastMessage.tryEmit(err.message ?: "Restore failed")
             }
         }
     }
 
     fun restoreBatch(items: List<MediaItemEntity>) {
+        val snapshot = items.distinctBy { it.path }.toList()
+        if (snapshot.isEmpty()) return
+        if (!batchMutex.tryLock()) {
+            _toastMessage.tryEmit("Please wait for current operation to finish")
+            return
+        }
+        clearSelection()
         viewModelScope.launch {
-            var restoredCount = 0
-            items.forEach { item ->
-                val result = MediaFileActions.restoreItem(context, item)
-                if (result.success) {
-                    restoredCount++
-                    syncManager.removePathFromIndex(item.path)
+            syncManager.beginBatchFileOperation()
+            try {
+                val result = MediaFileActions.restoreBatch(context, snapshot)
+                if (result.succeededPaths.isNotEmpty()) {
+                    syncManager.removePathsFromIndex(result.succeededPaths)
+                    pruneViewerPaths(result.succeededPaths.toHashSet())
                 }
+                val msg = if (result.failedCount > 0) {
+                    "Restored ${result.succeededPaths.size} of ${snapshot.size} item(s) (${result.failedCount} failed)"
+                } else {
+                    "Restored ${result.succeededPaths.size} item(s)"
+                }
+                _toastMessage.tryEmit(msg)
+            } catch (t: Throwable) {
+                _toastMessage.tryEmit(t.message ?: "Batch restore failed")
+            } finally {
+                syncManager.endBatchFileOperation()
+                batchMutex.unlock()
+                syncManager.requestDebouncedSync(1_500L)
             }
-            clearSelection()
-            _toastMessage.emit("Restored $restoredCount of ${items.size} item(s)")
-            syncManager.requestImmediateSync(force = true)
         }
     }
 
     fun exportCopy(item: MediaItemEntity) {
         viewModelScope.launch {
-            val result = MediaFileActions.exportCopy(context, item)
-            _toastMessage.emit(result.message)
-            if (result.success) {
-                syncManager.requestDebouncedSync(1_200L)
+            runCatching {
+                val result = MediaFileActions.exportCopy(context, item)
+                _toastMessage.tryEmit(result.message)
+                if (result.success) {
+                    syncManager.requestDebouncedSync(1_200L)
+                }
+            }.onFailure { err ->
+                _toastMessage.tryEmit(err.message ?: "Export failed")
             }
         }
     }
 
     fun deleteSingle(item: MediaItemEntity) {
         viewModelScope.launch {
-            val result = MediaFileActions.deletePermanently(context, item)
-            _toastMessage.emit(result.message)
-            if (result.success) {
-                syncManager.removePathFromIndex(item.path)
-                val currentViewer = _viewerState.value
-                if (currentViewer.second >= 0) {
-                    val remaining = currentViewer.first.filterNot { it.path == item.path }
-                    if (remaining.isEmpty()) {
-                        closeViewer()
-                    } else {
-                        _viewerState.value = remaining to currentViewer.second.coerceAtMost(remaining.lastIndex)
-                    }
+            runCatching {
+                val result = MediaFileActions.deletePermanently(context, item)
+                _toastMessage.tryEmit(result.message)
+                if (result.success) {
+                    syncManager.removePathFromIndex(item.path)
+                    pruneViewerPaths(setOf(item.path))
                 }
+            }.onFailure { err ->
+                _toastMessage.tryEmit(err.message ?: "Delete failed")
             }
         }
     }
 
     fun deleteBatch(items: List<MediaItemEntity>) {
+        val snapshot = items.distinctBy { it.path }.toList()
+        if (snapshot.isEmpty()) return
+        if (!batchMutex.tryLock()) {
+            _toastMessage.tryEmit("Please wait for current operation to finish")
+            return
+        }
+        clearSelection()
         viewModelScope.launch {
-            var deletedCount = 0
-            items.forEach { item ->
-                val result = MediaFileActions.deletePermanently(context, item)
-                if (result.success) {
-                    deletedCount++
-                    syncManager.removePathFromIndex(item.path)
+            syncManager.beginBatchFileOperation()
+            try {
+                val result = MediaFileActions.deleteBatchPermanently(context, snapshot)
+                if (result.succeededPaths.isNotEmpty()) {
+                    // Single chunked DB transaction instead of N individual DELETEs & UI recompositions
+                    syncManager.removePathsFromIndex(result.succeededPaths)
+                    pruneViewerPaths(result.succeededPaths.toHashSet())
                 }
+                val msg = if (result.failedCount > 0) {
+                    "Deleted ${result.succeededPaths.size} of ${snapshot.size} item(s) (${result.failedCount} failed)"
+                } else {
+                    "Deleted ${result.succeededPaths.size} item(s)"
+                }
+                _toastMessage.tryEmit(msg)
+            } catch (t: Throwable) {
+                _toastMessage.tryEmit(t.message ?: "Batch delete failed")
+            } finally {
+                syncManager.endBatchFileOperation()
+                batchMutex.unlock()
             }
-            clearSelection()
-            _toastMessage.emit("Deleted $deletedCount item(s)")
+        }
+    }
+
+    private fun pruneViewerPaths(removedPaths: Set<String>) {
+        val currentViewer = _viewerState.value
+        if (currentViewer.second < 0) return
+        val remaining = currentViewer.first.filterNot { it.path in removedPaths }
+        if (remaining.isEmpty()) {
+            closeViewer()
+        } else {
+            _viewerState.value = remaining to currentViewer.second.coerceAtMost(remaining.lastIndex)
         }
     }
 
