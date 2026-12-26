@@ -2,10 +2,17 @@ package com.vaultlens.albums.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.vaultlens.albums.data.db.DriveBackupEntity
 import com.vaultlens.albums.data.db.MediaItemEntity
 import com.vaultlens.albums.data.db.VaultLensDatabase
+import com.vaultlens.albums.data.drive.DriveBackupPolicy
+import com.vaultlens.albums.data.drive.DriveRemoteFile
+import com.vaultlens.albums.data.drive.DriveSyncStatus
+import com.vaultlens.albums.data.drive.GoogleDriveSyncManager
 import com.vaultlens.albums.data.model.AlbumSummary
 import com.vaultlens.albums.data.model.AppLanguage
 import com.vaultlens.albums.data.model.MediaCategory
@@ -24,7 +31,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -63,6 +69,9 @@ data class VaultLensUiState(
     val selectedPaths: Set<String> = emptySet(),
     val settings: AppSettings = AppSettings(),
     val syncStatus: SyncStatus = SyncStatus(),
+    val driveStatus: DriveSyncStatus = DriveSyncStatus(),
+    val driveBackedUpCount: Int = 0,
+    val drivePendingCount: Int = 0,
     val totalSizeBytes: Long = 0L,
     val totalPhotos: Int = 0,
     val totalVideos: Int = 0,
@@ -74,8 +83,11 @@ data class VaultLensUiState(
 class VaultLensViewModel(application: Application) : AndroidViewModel(application) {
 
     private val context: Context = application.applicationContext
-    private val dao = VaultLensDatabase.getInstance(context).mediaDao()
+    private val database = VaultLensDatabase.getInstance(context)
+    private val dao = database.mediaDao()
+    private val backupDao = database.driveBackupDao()
     private val syncManager = MediaSyncManager.getInstance(context)
+    private val driveManager = GoogleDriveSyncManager.getInstance(context)
     private val settingsRepo = syncManager.settingsRepository
 
     private val _hasPermission = MutableStateFlow(PermissionHelper.canScanStorage(context))
@@ -90,6 +102,19 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _toastMessage = MutableSharedFlow<String>()
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            driveManager.refreshConnectionState()
+        }
+    }
+
+    private val driveBundleFlow = combine(
+        driveManager.status,
+        backupDao.observeAll()
+    ) { driveStatus, backups ->
+        DriveBundle(driveStatus, backups)
+    }
 
     private val coreFlow = combine(
         dao.observeAll(),
@@ -114,9 +139,10 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<VaultLensUiState> = combine(
         coreFlow,
         navFlow,
+        driveBundleFlow,
         _selectedPaths,
         _viewerState
-    ) { core, nav, selected, viewer ->
+    ) { core, nav, drive, selected, viewer ->
         val items = core.items
         val sortedAll = sortItems(items, nav.sort)
 
@@ -172,6 +198,12 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
             sortItems(raw, nav.sort)
         } ?: emptyList()
 
+        val pendingCount = DriveBackupPolicy.selectPendingUploads(
+            allItems = items,
+            existingBackups = drive.backups,
+            settings = core.settings
+        ).size
+
         VaultLensUiState(
             hasPermission = core.hasPerm,
             hasAllFilesAccess = core.hasAllFiles,
@@ -191,6 +223,9 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
             selectedPaths = selected,
             settings = core.settings,
             syncStatus = core.sync,
+            driveStatus = drive.status,
+            driveBackedUpCount = drive.backups.size,
+            drivePendingCount = pendingCount,
             totalSizeBytes = items.sumOf { it.sizeBytes },
             totalPhotos = photos.size,
             totalVideos = videos.size,
@@ -209,6 +244,9 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
         val allFiles = PermissionHelper.hasAllFilesAccess(context)
         _hasPermission.value = canScan
         _hasAllFilesAccess.value = allFiles
+        viewModelScope.launch {
+            driveManager.refreshConnectionState()
+        }
         if (canScan) {
             syncManager.requestImmediateSync(force = force)
         }
@@ -218,6 +256,85 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
         refreshPermissionsAndSync(force = true)
     }
 
+    // --- Google Drive Actions ---
+    fun getDriveSignInIntent(): Intent = driveManager.getSignInIntent()
+
+    fun onDriveSignInResult(account: GoogleSignInAccount?) {
+        viewModelScope.launch {
+            driveManager.handleSignInResult(account)
+            if (account != null) {
+                _toastMessage.emit("Connected to Google Drive (${account.email})")
+            }
+        }
+    }
+
+    fun disconnectDrive() {
+        viewModelScope.launch {
+            driveManager.disconnect()
+            _toastMessage.emit("Google Drive disconnected")
+        }
+    }
+
+    fun backupToDriveNow() {
+        viewModelScope.launch {
+            val result = driveManager.runBackup(respectWifiOnly = false, maxFilesPerRun = 100)
+            result.fold(
+                onSuccess = { count ->
+                    _toastMessage.emit(
+                        if (count == 0) "Everything is already backed up to Drive"
+                        else "Backed up $count file(s) to Google Drive"
+                    )
+                },
+                onFailure = { err ->
+                    _toastMessage.emit(err.message ?: "Drive backup failed")
+                }
+            )
+        }
+    }
+
+    fun refreshDriveRemoteFiles() {
+        viewModelScope.launch {
+            driveManager.loadRemoteFiles().onFailure { err ->
+                _toastMessage.emit(err.message ?: "Could not list Drive files")
+            }
+        }
+    }
+
+    fun restoreFileFromDrive(remote: DriveRemoteFile) {
+        viewModelScope.launch {
+            driveManager.restoreFromDrive(remote).fold(
+                onSuccess = { msg ->
+                    _toastMessage.emit(msg)
+                    syncManager.requestDebouncedSync(1_200L)
+                },
+                onFailure = { err ->
+                    _toastMessage.emit(err.message ?: "Restore failed")
+                }
+            )
+        }
+    }
+
+    fun setDriveAutoBackup(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDriveAutoBackupEnabled(enabled) }
+    }
+
+    fun setDriveBackupTrashed(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDriveBackupTrashed(enabled) }
+    }
+
+    fun setDriveBackupHidden(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDriveBackupHidden(enabled) }
+    }
+
+    fun setDriveBackupNormal(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDriveBackupNormal(enabled) }
+    }
+
+    fun setDriveWifiOnly(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setDriveWifiOnly(enabled) }
+    }
+
+    // --- Navigation & Local Actions ---
     fun setTab(tab: AppTab) {
         _activeTab.value = tab
         if (tab != AppTab.ALBUMS) {
@@ -281,10 +398,6 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearSelection() {
         _selectedPaths.value = emptySet()
-    }
-
-    fun selectAll(paths: List<String>) {
-        _selectedPaths.value = paths.toSet()
     }
 
     fun restoreSingle(item: MediaItemEntity) {
@@ -598,5 +711,10 @@ class VaultLensViewModel(application: Application) : AndroidViewModel(applicatio
         val sort: SortOrder,
         val query: String,
         val openAlbum: ActiveAlbumView?
+    )
+
+    private data class DriveBundle(
+        val status: DriveSyncStatus,
+        val backups: List<DriveBackupEntity>
     )
 }

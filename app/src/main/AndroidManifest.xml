@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Network permissions for optional Google Drive backup & Wi-Fi-only sync -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- All Files Access for Android 11+ (API 30+) to scan .trashed, dot-files, dot-folders, and .nomedia folders -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"

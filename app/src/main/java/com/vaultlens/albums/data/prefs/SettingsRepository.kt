@@ -31,7 +31,16 @@ data class AppSettings(
     val lastScannedFolders: Int = 0,
     val lastScanDurationMs: Long = 0L,
     val language: AppLanguage = AppLanguage.ENGLISH,
-    val themeMode: ThemeMode = ThemeMode.DARK
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    // Google Drive Backup preferences
+    val driveAccountEmail: String = "",
+    val driveAutoBackupEnabled: Boolean = true,
+    val driveBackupTrashed: Boolean = true,
+    val driveBackupHidden: Boolean = true,
+    val driveBackupNormal: Boolean = false,
+    val driveWifiOnly: Boolean = true,
+    val driveRootFolderId: String = "",
+    val driveLastBackupTimeMs: Long = 0L
 )
 
 class SettingsRepository(private val context: Context) {
@@ -49,6 +58,15 @@ class SettingsRepository(private val context: Context) {
         val LAST_SCAN_DURATION = longPreferencesKey("last_scan_duration_ms")
         val LANGUAGE = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+
+        val DRIVE_ACCOUNT_EMAIL = stringPreferencesKey("drive_account_email")
+        val DRIVE_AUTO_BACKUP = booleanPreferencesKey("drive_auto_backup_enabled")
+        val DRIVE_BACKUP_TRASHED = booleanPreferencesKey("drive_backup_trashed")
+        val DRIVE_BACKUP_HIDDEN = booleanPreferencesKey("drive_backup_hidden")
+        val DRIVE_BACKUP_NORMAL = booleanPreferencesKey("drive_backup_normal")
+        val DRIVE_WIFI_ONLY = booleanPreferencesKey("drive_wifi_only")
+        val DRIVE_ROOT_FOLDER_ID = stringPreferencesKey("drive_root_folder_id")
+        val DRIVE_LAST_BACKUP_TIME = longPreferencesKey("drive_last_backup_time_ms")
     }
 
     val settingsFlow: Flow<AppSettings> = context.vaultLensDataStore.data.map { prefs ->
@@ -66,7 +84,15 @@ class SettingsRepository(private val context: Context) {
             lastScannedFolders = prefs[Keys.LAST_SCANNED_FOLDERS] ?: 0,
             lastScanDurationMs = prefs[Keys.LAST_SCAN_DURATION] ?: 0L,
             language = AppLanguage.entries.firstOrNull { it.code == langCode } ?: AppLanguage.ENGLISH,
-            themeMode = ThemeMode.entries.firstOrNull { it.code == themeCode } ?: ThemeMode.DARK
+            themeMode = ThemeMode.entries.firstOrNull { it.code == themeCode } ?: ThemeMode.DARK,
+            driveAccountEmail = prefs[Keys.DRIVE_ACCOUNT_EMAIL] ?: "",
+            driveAutoBackupEnabled = prefs[Keys.DRIVE_AUTO_BACKUP] ?: true,
+            driveBackupTrashed = prefs[Keys.DRIVE_BACKUP_TRASHED] ?: true,
+            driveBackupHidden = prefs[Keys.DRIVE_BACKUP_HIDDEN] ?: true,
+            driveBackupNormal = prefs[Keys.DRIVE_BACKUP_NORMAL] ?: false,
+            driveWifiOnly = prefs[Keys.DRIVE_WIFI_ONLY] ?: true,
+            driveRootFolderId = prefs[Keys.DRIVE_ROOT_FOLDER_ID] ?: "",
+            driveLastBackupTimeMs = prefs[Keys.DRIVE_LAST_BACKUP_TIME] ?: 0L
         )
     }
 
@@ -114,5 +140,44 @@ class SettingsRepository(private val context: Context) {
             it[Keys.LAST_SCANNED_FOLDERS] = scannedFolders
             it[Keys.LAST_SCAN_DURATION] = durationMs
         }
+    }
+
+    suspend fun setDriveAccountEmail(email: String) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_ACCOUNT_EMAIL] = email }
+    }
+
+    suspend fun clearDriveAccount() {
+        context.vaultLensDataStore.edit {
+            it[Keys.DRIVE_ACCOUNT_EMAIL] = ""
+            it[Keys.DRIVE_ROOT_FOLDER_ID] = ""
+        }
+    }
+
+    suspend fun setDriveAutoBackupEnabled(enabled: Boolean) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_AUTO_BACKUP] = enabled }
+    }
+
+    suspend fun setDriveBackupTrashed(enabled: Boolean) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_BACKUP_TRASHED] = enabled }
+    }
+
+    suspend fun setDriveBackupHidden(enabled: Boolean) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_BACKUP_HIDDEN] = enabled }
+    }
+
+    suspend fun setDriveBackupNormal(enabled: Boolean) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_BACKUP_NORMAL] = enabled }
+    }
+
+    suspend fun setDriveWifiOnly(enabled: Boolean) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_WIFI_ONLY] = enabled }
+    }
+
+    suspend fun setDriveRootFolderId(folderId: String) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_ROOT_FOLDER_ID] = folderId }
+    }
+
+    suspend fun recordDriveBackupCompleted(timeMs: Long) {
+        context.vaultLensDataStore.edit { it[Keys.DRIVE_LAST_BACKUP_TIME] = timeMs }
     }
 }

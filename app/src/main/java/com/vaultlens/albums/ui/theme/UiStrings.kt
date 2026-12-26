@@ -49,7 +49,26 @@ data class UiStrings(
     val photos: String,
     val scannedFolders: String,
     val privacyNoteTitle: String,
-    val privacyNoteBody: String
+    val privacyNoteBody: String,
+    // Google Drive strings
+    val driveTitle: String,
+    val driveSubtitle: String,
+    val driveConnect: String,
+    val driveDisconnect: String,
+    val driveBackupNow: String,
+    val driveBackingUp: String,
+    val driveBrowseRestore: String,
+    val driveAutoBackup: String,
+    val driveBackupTrashed: String,
+    val driveBackupHidden: String,
+    val driveBackupNormal: String,
+    val driveWifiOnly: String,
+    val driveBackedUpLabel: String,
+    val drivePendingLabel: String,
+    val driveLastBackup: String,
+    val driveEmptyRemote: String,
+    val driveSetupHintTitle: String,
+    val driveSetupHintBody: String
 )
 
 fun stringsFor(language: AppLanguage): UiStrings = when (language) {
@@ -100,7 +119,25 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         photos = "Photos",
         scannedFolders = "Folders Scanned",
         privacyNoteTitle = "How Android Storage Access Works",
-        privacyNoteBody = "All scanning happens 100% locally on your device. VaultLens reads accessible shared storage (including .trashed, dot-folders, and .nomedia). Android OS blocks non-root apps from reading other apps' private /data/data vaults."
+        privacyNoteBody = "All scanning happens 100% locally on your device. VaultLens reads accessible shared storage (including .trashed, dot-folders, and .nomedia). Android OS blocks non-root apps from reading other apps' private /data/data vaults.",
+        driveTitle = "Google Drive Backup",
+        driveSubtitle = "Auto-save .trashed & hidden photos/videos into 'VaultLens Backup' in your Google Drive.",
+        driveConnect = "Connect Google Drive",
+        driveDisconnect = "Disconnect",
+        driveBackupNow = "Back Up Now",
+        driveBackingUp = "Backing up to Drive...",
+        driveBrowseRestore = "Browse & Restore from Drive",
+        driveAutoBackup = "Auto-backup in background",
+        driveBackupTrashed = "Back up .trashed files",
+        driveBackupHidden = "Back up hidden & .nomedia files",
+        driveBackupNormal = "Back up regular gallery media",
+        driveWifiOnly = "Back up on Wi-Fi only",
+        driveBackedUpLabel = "Backed up",
+        drivePendingLabel = "Pending",
+        driveLastBackup = "Last backup",
+        driveEmptyRemote = "No files found in 'VaultLens Backup' on Google Drive yet.",
+        driveSetupHintTitle = "Google Cloud OAuth Setup",
+        driveSetupHintBody = "Enable Google Drive API in Google Cloud Console and add an Android OAuth Client ID for package com.vaultlens.albums with SHA-1: 58:9C:85:47:E3:B3:4D:3E:DC:A7:EC:22:C9:76:C5:D9:2E:C6:69:9C (scope: drive.file)."
     )
     AppLanguage.BENGALI -> UiStrings(
         appTitle = "VaultLens",
@@ -149,6 +186,24 @@ fun stringsFor(language: AppLanguage): UiStrings = when (language) {
         photos = "ছবি",
         scannedFolders = "স্ক্যান করা ফোল্ডার",
         privacyNoteTitle = "প্রাইভেসি ও অ্যান্ড্রয়েড সীমাবদ্ধতা",
-        privacyNoteBody = "সব স্ক্যান ১০০% আপনার ফোনেই লোকালভাবে হয়। শেয়ার্ড স্টোরেজের সব .trashed, হিডেন ও .nomedia ফাইল দেখা যাবে। রুট ছাড়া অন্য অ্যাপের প্রাইভেট /data/data ভল্ট পড়া অ্যান্ড্রয়েড OS ব্লক করে।"
+        privacyNoteBody = "সব স্ক্যান ১০০% আপনার ফোনেই লোকালভাবে হয়। শেয়ার্ড স্টোরেজের সব .trashed, হিডেন ও .nomedia ফাইল দেখা যাবে। রুট ছাড়া অন্য অ্যাপের প্রাইভেট /data/data ভল্ট পড়া অ্যান্ড্রয়েড OS ব্লক করে।",
+        driveTitle = "Google Drive ব্যাকআপ",
+        driveSubtitle = "আপনার Google Drive-এর 'VaultLens Backup' ফোল্ডারে .trashed ও হিডেন ছবি/ভিডিও অটো-ব্যাকআপ হবে।",
+        driveConnect = "Google Drive কানেক্ট করুন",
+        driveDisconnect = "ডিসকানেক্ট",
+        driveBackupNow = "এখনই ব্যাকআপ",
+        driveBackingUp = "Drive-এ আপলোড হচ্ছে...",
+        driveBrowseRestore = "Drive থেকে দেখুন ও রিস্টোর করুন",
+        driveAutoBackup = "ব্যাকগ্রাউন্ডে অটো-ব্যাকআপ",
+        driveBackupTrashed = ".trashed ফাইল ব্যাকআপ",
+        driveBackupHidden = "হিডেন ও .nomedia ফাইল ব্যাকআপ",
+        driveBackupNormal = "সাধারণ গ্যালারি ফাইল ব্যাকআপ",
+        driveWifiOnly = "শুধু Wi-Fi-তে ব্যাকআপ",
+        driveBackedUpLabel = "ব্যাকআপ হয়েছে",
+        drivePendingLabel = "বাকি আছে",
+        driveLastBackup = "শেষ ব্যাকআপ",
+        driveEmptyRemote = "Google Drive-এর 'VaultLens Backup' ফোল্ডারে এখনো কোনো ফাইল নেই।",
+        driveSetupHintTitle = "Google Cloud OAuth সেটআপ",
+        driveSetupHintBody = "Google Cloud Console-এ Google Drive API চালু করুন এবং package com.vaultlens.albums ও SHA-1: 58:9C:85:47:E3:B3:4D:3E:DC:A7:EC:22:C9:76:C5:D9:2E:C6:69:9C দিয়ে Android OAuth Client ID যোগ করুন (scope: drive.file)।"
     )
 }

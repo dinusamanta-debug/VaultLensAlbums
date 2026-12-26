@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import com.google.android.gms.auth.api.signin.GoogleSignIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -87,6 +88,14 @@ private fun VaultLensRootApp(viewModel: VaultLensViewModel) {
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshPermissionsAndSync(force = true)
+    }
+
+    val driveSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+        val account = runCatching { task.result }.getOrNull()
+        viewModel.onDriveSignInResult(account)
     }
 
     val requestStorageAccess: () -> Unit = {
@@ -250,6 +259,9 @@ private fun VaultLensRootApp(viewModel: VaultLensViewModel) {
                         hasAllFilesAccess = state.hasAllFilesAccess,
                         settings = state.settings,
                         syncStatus = state.syncStatus,
+                        driveStatus = state.driveStatus,
+                        driveBackedUpCount = state.driveBackedUpCount,
+                        drivePendingCount = state.drivePendingCount,
                         totalPhotos = state.totalPhotos,
                         totalVideos = state.totalVideos,
                         totalTrashed = state.totalTrashed,
@@ -266,7 +278,17 @@ private fun VaultLensRootApp(viewModel: VaultLensViewModel) {
                         onIncludeThumbnailsChange = viewModel::setIncludeThumbnails,
                         onDetectExtensionlessChange = viewModel::setDetectExtensionlessMedia,
                         onLanguageChange = viewModel::setLanguage,
-                        onThemeChange = viewModel::setThemeMode
+                        onThemeChange = viewModel::setThemeMode,
+                        onDriveConnect = { driveSignInLauncher.launch(viewModel.getDriveSignInIntent()) },
+                        onDriveDisconnect = viewModel::disconnectDrive,
+                        onDriveBackupNow = viewModel::backupToDriveNow,
+                        onDriveRefreshRemote = viewModel::refreshDriveRemoteFiles,
+                        onDriveRestoreRemote = viewModel::restoreFileFromDrive,
+                        onDriveAutoBackupChange = viewModel::setDriveAutoBackup,
+                        onDriveBackupTrashedChange = viewModel::setDriveBackupTrashed,
+                        onDriveBackupHiddenChange = viewModel::setDriveBackupHidden,
+                        onDriveBackupNormalChange = viewModel::setDriveBackupNormal,
+                        onDriveWifiOnlyChange = viewModel::setDriveWifiOnly
                     )
                 }
             }

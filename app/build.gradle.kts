@@ -13,8 +13,8 @@ android {
         applicationId = "com.vaultlens.albums"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -93,6 +93,9 @@ dependencies {
     // Media3 ExoPlayer for smooth video playback (including .trashed files)
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+
+    // Google Sign-In for Google Drive backup & restore (drive.file scope)
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
 
     // Unit testing
     testImplementation("junit:junit:4.13.2")
