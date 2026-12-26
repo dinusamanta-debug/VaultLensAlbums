@@ -1,0 +1,41 @@
+name: Attach APK to GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach APK to (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  attach-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Upload prebuilt APK to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -e
+          APK_PATH="releases/VaultLensAlbums-${TAG}-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            APK_PATH="$(ls releases/*.apk | head -n 1)"
+          fi
+          echo "Uploading $APK_PATH to release $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "VaultLens Albums $TAG" \
+              --notes "Direct APK download for VaultLens Albums ($TAG)."
+          fi
