@@ -46,17 +46,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        shell: pwsh
+          REPO: ${{ github.repository }}
+        shell: bash
         run: |
-          $exes = Get-ChildItem dist\*.exe | ForEach-Object { $_.FullName }
-          if (-not $exes) { throw "No .exe artifacts found in windows/dist" }
-          $exists = $true
-          gh release view $TAG 2>$null | Out-Null
-          if ($LASTEXITCODE -ne 0) { $exists = $false }
-          if ($exists) {
-            gh release upload $TAG $exes --clobber
-          } else {
-            gh release create $TAG $exes `
-              --title "VaultLens Albums Windows 11 ($TAG)" `
+          set -euo pipefail
+          shopt -s nullglob
+          exes=(dist/*.exe)
+          if [ ${#exes[@]} -eq 0 ]; then
+            echo "No .exe artifacts found in windows/dist"
+            exit 1
+          fi
+          echo "Uploading to $REPO release $TAG: ${exes[*]}"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${exes[@]}" --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" "${exes[@]}" \
+              --repo "$REPO" \
+              --title "VaultLens Albums Windows 11 ($TAG)" \
               --notes "Native Windows 11 desktop build (NSIS Installer + Portable EXE)."
-          }
+          fi
