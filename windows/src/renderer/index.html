@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VaultLens Albums</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-dark">
+  <div class="titlebar">
+    <div class="titlebar-brand">
+      <img src="../../build/icon.png" alt="VaultLens" class="brand-icon" />
+      <span class="brand-name">VaultLens Albums</span>
+      <span class="brand-badge">Windows 11</span>
+    </div>
+    <div class="titlebar-status" id="topSyncPill">
+      <span class="status-dot" id="topSyncDot"></span>
+      <span id="topSyncText">Ready</span>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="media">
+          <span class="nav-icon">🖼️</span>
+          <span class="nav-label" data-i18n="media">Media</span>
+        </button>
+        <button class="nav-item" data-tab="albums">
+          <span class="nav-icon">📁</span>
+          <span class="nav-label" data-i18n="albums">Albums</span>
+        </button>
+        <button class="nav-item" data-tab="trash">
+          <span class="nav-icon">🗑️</span>
+          <span class="nav-label" data-i18n="trashed">Trashed</span>
+          <span class="nav-badge amber" id="trashBadge" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tab="sync">
+          <span class="nav-icon">🔄</span>
+          <span class="nav-label" data-i18n="sync">Sync &amp; Drive</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-teal full-width" id="sidebarAddFolder">
+          <span>＋</span>
+          <span data-i18n="addFolder">Add Folder / Drive</span>
+        </button>
+        <button class="btn btn-ghost full-width" id="sidebarSyncNow">
+          <span>↻</span>
+          <span data-i18n="syncNow">Sync Now</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- MEDIA TAB -->
+      <section class="tab-view active" id="view-media">
+        <div class="view-header">
+          <div>
+            <h1 id="mediaHeading">Media</h1>
+            <p class="subtitle" id="mediaSummary">0 items</p>
+          </div>
+          <div class="header-actions">
+            <input type="search" id="searchInput" class="search-input" placeholder="Search file or folder..." />
+            <select id="sortSelect" class="select-input">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="largest">Largest first</option>
+              <option value="name">Name (A-Z)</option>
+              <option value="expiry">Expiring soon</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="chips-row" id="filterChips"></div>
+        <div class="selection-bar" id="selectionBarMedia" hidden></div>
+        <div class="media-grid-wrap" id="mediaGrid"></div>
+      </section>
+
+      <!-- ALBUMS TAB -->
+      <section class="tab-view" id="view-albums">
+        <div class="view-header" id="albumsHeader">
+          <div>
+            <h1 id="albumsTitle" data-i18n="albums">Albums</h1>
+            <p class="subtitle" id="albumsSubtitle"></p>
+          </div>
+          <button class="btn btn-ghost" id="albumBackBtn" hidden>← Back</button>
+        </div>
+        <div class="selection-bar" id="selectionBarAlbum" hidden></div>
+        <div id="albumsContent" class="scroll-area"></div>
+      </section>
+
+      <!-- TRASH TAB -->
+      <section class="tab-view" id="view-trash">
+        <div class="view-header">
+          <div>
+            <h1 class="amber-text" data-i18n="trashed">Trashed</h1>
+            <p class="subtitle" id="trashSummary">0 files</p>
+          </div>
+          <button class="btn btn-amber" id="restoreAllTrashBtn" hidden data-i18n="restoreAll">Restore All</button>
+        </div>
+        <div class="info-banner amber">
+          Detects Android <code>.trashed-&lt;timestamp&gt;</code> files, <code>$RECYCLE.BIN</code>, and <code>.trash / .RecycleBin</code> folders.
+        </div>
+        <div class="selection-bar" id="selectionBarTrash" hidden></div>
+        <div class="media-grid-wrap" id="trashGrid"></div>
+      </section>
+
+      <!-- SYNC & DRIVE TAB -->
+      <section class="tab-view" id="view-sync">
+        <div class="view-header">
+          <div>
+            <h1 data-i18n="sync">Sync &amp; Drive</h1>
+            <p class="subtitle" id="syncSubtitle"></p>
+          </div>
+          <button class="btn btn-teal" id="syncNowBtn" data-i18n="syncNow">Sync Now</button>
+        </div>
+        <div class="scroll-area sync-layout" id="syncContent"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- FULLSCREEN MEDIA VIEWER -->
+  <div class="viewer-overlay" id="viewerOverlay" hidden>
+    <div class="viewer-topbar">
+      <button class="icon-btn" id="viewerCloseBtn" title="Close (Esc)">✕</button>
+      <div class="viewer-meta">
+        <div id="viewerTitle" class="viewer-title"></div>
+        <div id="viewerSub" class="viewer-sub"></div>
+      </div>
+      <div class="viewer-top-actions">
+        <button class="btn btn-ghost small" id="viewerRestoreBtn">Restore</button>
+        <button class="btn btn-ghost small" id="viewerExportBtn">Save Copy</button>
+        <button class="btn btn-ghost small" id="viewerRevealBtn">Show in Folder</button>
+        <button class="btn btn-danger small" id="viewerDeleteBtn">Delete</button>
+      </div>
+    </div>
+    <div class="viewer-stage">
+      <button class="viewer-nav prev" id="viewerPrevBtn" title="Previous (←)">‹</button>
+      <div class="viewer-media-slot" id="viewerMediaSlot"></div>
+      <button class="viewer-nav next" id="viewerNextBtn" title="Next (→)">›</button>
+    </div>
+    <div class="viewer-path" id="viewerPath"></div>
+  </div>
+
+  <!-- DRIVE REMOTE FILES MODAL -->
+  <div class="modal-backdrop" id="driveModal" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 data-i18n="driveBrowse">Browse &amp; Restore from Drive</h3>
+        <button class="icon-btn" id="driveModalClose">✕</button>
+      </div>
+      <div id="driveModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- CONFIRM DIALOG -->
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal-card small-modal">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmBody" class="subtitle"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="confirmCancelBtn">Cancel</button>
+        <button class="btn btn-danger" id="confirmOkBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
